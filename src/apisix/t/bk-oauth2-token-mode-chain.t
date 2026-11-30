@@ -516,3 +516,17 @@ X-Bkapi-Auth-Flow: oauth2
 WWW-Authenticate: Bearer .*error="invalid_token".*invalid token format.*
 --- no_error_log
 [error]
+
+=== TEST 28: Body fallback verifies the application and still requires a verified user
+--- request
+POST /chain-app-disabled
+{"bk_app_code":"legacy-app","bk_app_secret":"legacy-test-secret"}
+--- more_headers
+Content-Type: application/json
+--- error_code: 400
+--- response_headers
+X-Bkapi-Auth-Flow: fallback_body
+WWW-Authenticate:
+--- response_body_like: user authentication failed
+--- no_error_log
+[error]

@@ -27,6 +27,7 @@
 --         - configured user ticket cookies on a user-only resource: legacy flow
 --         - allowed legacy credentials in the query string: legacy flow
 --         - challenge_on_missing_credential=false (only the app channel is enabled): legacy flow
+--         - allowed legacy credentials in a small JSON or URL-encoded body: legacy flow
 --         - otherwise (default, personal/public enabled): 401 with
 --           a WWW-Authenticate header containing the resource_metadata URL for OAuth2 discovery;
 --           the error reason tells a missing Bearer apart from a non-bkauth Bearer
@@ -39,6 +40,7 @@
 --     * fallback_cookie: no OAuth2 credential, configured user ticket cookie
 --     * fallback_querystring: no OAuth2 credential, legacy query credentials allowed and detected
 --     * fallback_no_credential: no header, cookie or query credential selected, challenge disabled
+--     * fallback_body: no OAuth2 credential, legacy body credentials allowed and detected
 --     * oauth2_challenge: no credential, 401 with WWW-Authenticate
 --
 -- This plugin depends on:
@@ -47,6 +49,7 @@
 local pl_types = require("pl.types")
 local core = require("apisix.core")
 local cookie = require("apisix.plugins.bk-core.cookie")
+local bk_request = require("apisix.plugins.bk-core.request")
 local oauth2 = require("apisix.plugins.bk-core.oauth2")
 local errorx = require("apisix.plugins.bk-core.errorx")
 local ngx = ngx
@@ -61,12 +64,14 @@ local BKAPI_AUTHORIZATION_HEADER = "X-Bkapi-Authorization"
 local AUTHORIZATION_HEADER = "Authorization"
 local BEARER_PREFIX = "bearer "
 local BEARER_PREFIX_LEN = #BEARER_PREFIX
+local BODY_PROBE_MAX_BYTES = 8 * 1024
 
 local AUTH_FLOW_OAUTH2 = "oauth2"
 local AUTH_FLOW_LEGACY = "legacy"
 local AUTH_FLOW_FALLBACK_COOKIE = "fallback_cookie"
 local AUTH_FLOW_FALLBACK_NO_CREDENTIAL = "fallback_no_credential"
 local AUTH_FLOW_FALLBACK_QUERYSTRING = "fallback_querystring"
+local AUTH_FLOW_FALLBACK_BODY = "fallback_body"
 local AUTH_FLOW_OAUTH2_CHALLENGE = "oauth2_challenge"
 
 local bearer_token_rules
@@ -150,18 +155,40 @@ local function has_configured_user_ticket_cookie(ctx)
 end
 
 
-local function has_legacy_query_credentials(ctx)
-    local api_auth = ctx.var.bk_api_auth
-    if not api_auth or not api_auth:allow_get_auth_params_from_parameters() then
+local function has_legacy_credential_keys(args)
+    if not args then
         return false
     end
 
-    local args = core.request.get_uri_args(ctx)
     return args.access_token ~= nil
         or args.bk_token ~= nil
         or args.bk_ticket ~= nil
         or ((args.bk_app_code ~= nil or args.app_code ~= nil)
             and (args.bk_app_secret ~= nil or args.app_secret ~= nil))
+end
+
+
+local function has_legacy_body_credentials(ctx)
+    -- Check the probe limit before using the readers, which buffer the body.
+    local length = tonumber(core.request.header(ctx, "Content-Length"))
+    if not length or length <= 0 or length > BODY_PROBE_MAX_BYTES
+        or core.request.header(ctx, "Transfer-Encoding") then
+        return false
+    end
+
+    local content_type = core.request.header(ctx, "Content-Type")
+    if type(content_type) ~= "string" then
+        return false
+    end
+
+    local media_type = string_match(string_lower(content_type), "^%s*([^;%s]+)")
+    local args
+    if media_type == "application/json" then
+        args = bk_request.get_json_body(ctx)
+    elseif media_type == "application/x-www-form-urlencoded" then
+        args = bk_request.get_form_data(ctx)
+    end
+    return has_legacy_credential_keys(args)
 end
 
 
@@ -199,7 +226,9 @@ function _M.rewrite(conf, ctx)
         return
     end
 
-    if has_legacy_query_credentials(ctx) then
+    local api_auth = ctx.var.bk_api_auth
+    local allow_auth_from_params = api_auth and api_auth:allow_get_auth_params_from_parameters()
+    if allow_auth_from_params and has_legacy_credential_keys(core.request.get_uri_args(ctx)) then
         ctx.var.is_bk_oauth2 = false
         ctx.var.bk_auth_flow = AUTH_FLOW_FALLBACK_QUERYSTRING
         core.log.info("bk-oauth2-protected-resource: query credentials detected, using legacy auth")
@@ -214,6 +243,13 @@ function _M.rewrite(conf, ctx)
         ctx.var.is_bk_oauth2 = false
         ctx.var.bk_auth_flow = AUTH_FLOW_FALLBACK_NO_CREDENTIAL
         core.log.info("bk-oauth2-protected-resource: no OAuth2 credential, using legacy auth")
+        return
+    end
+
+    if allow_auth_from_params and has_legacy_body_credentials(ctx) then
+        ctx.var.is_bk_oauth2 = false
+        ctx.var.bk_auth_flow = AUTH_FLOW_FALLBACK_BODY
+        core.log.info("bk-oauth2-protected-resource: body credentials detected, using legacy auth")
         return
     end
 

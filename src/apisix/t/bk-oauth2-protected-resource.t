@@ -529,15 +529,16 @@ X-Auth-Flow: legacy
 --- no_error_log
 [error]
 
-=== TEST 32: body-only credentials retain the OAuth2 challenge
+=== TEST 32: JSON body credentials select legacy authentication
 --- request
 POST /cookie-bk_token
 {"access_token":"legacy-token"}
 --- more_headers
 Content-Type: application/json
---- error_code: 401
---- response_headers_like
-WWW-Authenticate: Bearer .*
+--- response_headers
+X-Auth-Flow: legacy
+--- no_error_log
+[error]
 
 === TEST 33: a query access_token key without a value selects legacy authentication
 --- request
@@ -554,3 +555,24 @@ GET /cookie-bk_token?access_token=
 X-Auth-Flow: legacy
 --- no_error_log
 [error]
+
+=== TEST 35: URL-encoded form credentials select legacy authentication
+--- request
+POST /cookie-bk_token
+access_token=legacy-token
+--- more_headers
+Content-Type: application/x-www-form-urlencoded; charset=UTF-8
+--- response_headers
+X-Auth-Flow: legacy
+--- no_error_log
+[error]
+
+=== TEST 36: JSON body without legacy credential keys retains the OAuth2 challenge
+--- request
+POST /cookie-bk_token
+{"name":"example"}
+--- more_headers
+Content-Type: application/json
+--- error_code: 401
+--- response_headers_like
+WWW-Authenticate: Bearer .*

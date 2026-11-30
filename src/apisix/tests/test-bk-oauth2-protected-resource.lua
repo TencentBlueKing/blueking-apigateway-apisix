@@ -575,6 +575,63 @@ describe(
         )
 
         context(
+            "legacy Body credentials", function()
+                before_each(function()
+                    ctx.var.bk_api_auth = api_auth.new({})
+                    ctx.req_uri_args = {}
+                    headers["Content-Type"] = "application/json"
+                    headers["Content-Length"] = "32"
+                    stub(bk_core.request, "get_json_body", function()
+                        return {access_token = "legacy-token"}
+                    end)
+                end)
+
+                after_each(function()
+                    bk_core.request.get_json_body:revert()
+                end)
+
+                it("should select legacy auth for Body credentials before a challenge", function()
+                    assert.is_nil(plugin.rewrite({}, ctx))
+                    assert.is_false(ctx.var.is_bk_oauth2)
+                    assert.is_equal("fallback_body", ctx.var.bk_auth_flow)
+                end)
+
+                for _, case in ipairs({
+                    {name = "a body of unknown size"},
+                    {name = "an empty body", length = "0"},
+                    {name = "a body above the probe limit", length = "8193"},
+                    {name = "an unsupported media type", length = "32", media_type = "multipart/form-data"},
+                }) do
+                    it("should challenge without parsing " .. case.name, function()
+                        headers["Content-Length"] = case.length
+                        headers["Content-Type"] = case.media_type or "application/json"
+                        assert.is_equal(401, plugin.rewrite({}, ctx))
+                        assert.stub(bk_core.request.get_json_body).was_not_called()
+                    end)
+                end
+
+                it("should challenge without reading Body when parameter auth is disabled", function()
+                    ctx.var.bk_api_auth.allow_auth_from_params = false
+                    assert.is_equal(401, plugin.rewrite({}, ctx))
+                    assert.stub(bk_core.request.get_json_body).was_not_called()
+                end)
+
+                it("should prefer QueryString credentials without parsing Body", function()
+                    ctx.req_uri_args.access_token = "query-token"
+                    assert.is_nil(plugin.rewrite({}, ctx))
+                    assert.is_equal("fallback_querystring", ctx.var.bk_auth_flow)
+                    assert.stub(bk_core.request.get_json_body).was_not_called()
+                end)
+
+                it("should leave Body parsing to traditional auth on app-only routes", function()
+                    assert.is_nil(plugin.rewrite({challenge_on_missing_credential = false}, ctx))
+                    assert.is_equal("fallback_no_credential", ctx.var.bk_auth_flow)
+                    assert.stub(bk_core.request.get_json_body).was_not_called()
+                end)
+            end
+        )
+
+        context(
             "bk_auth_flow", function()
                 it("should be legacy when X-Bkapi-Authorization is present", function()
                     headers["X-Bkapi-Authorization"] = '{"bk_app_code": "test"}'
