@@ -504,6 +504,7 @@ describe(
                 for _, case in ipairs({
                     {name = "application credentials", args = {bk_app_code = "app", bk_app_secret = "secret"}},
                     {name = "old application aliases", args = {app_code = "app", app_secret = "secret"}},
+                    {name = "mixed application aliases", args = {bk_app_code = "app", app_secret = "secret"}},
                     {name = "access_token", args = {access_token = "token"}},
                     {name = "access_token without a value", args = {access_token = true}},
                     {name = "access_token with an empty value", args = {access_token = ""}},
@@ -533,10 +534,18 @@ describe(
                     assert.stub(core.request.get_uri_args).was_not_called()
                 end)
 
-                it("should retain the challenge for an incomplete application credential pair", function()
-                    args.bk_app_code = "app"
-                    assert.is_equal(401, plugin.rewrite({}, ctx))
-                end)
+                for _, case in ipairs({
+                    {name = "app code alone", args = {bk_app_code = "app"}},
+                    {name = "app secret alone", args = {app_secret = "secret"}},
+                    {name = "signature alone", args = {bk_signature = "signature"}},
+                    {name = "unrelated query parameters", args = {page = "1"}},
+                }) do
+                    it("should retain the challenge for " .. case.name, function()
+                        args = case.args
+                        assert.is_equal(401, plugin.rewrite({}, ctx))
+                        assert.matches("^Bearer ", ngx.header["WWW-Authenticate"])
+                    end)
+                end
 
                 it("should preserve bkauth Bearer precedence over query credentials", function()
                     headers["Authorization"] = "Bearer " .. BKAUTH_TOKEN

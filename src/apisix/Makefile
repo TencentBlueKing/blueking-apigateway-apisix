@@ -1,10 +1,11 @@
 ROOT_DIR ?= $(CURDIR)
 
-RUN_WITH_IT ?= -it
+RUN_WITH_IT ?=
+TEST_BUSTED_IMAGE = apisix-test-busted-318
 
 .PHONY: apisix-test-busted
 apisix-test-busted:
-	docker build -t apisix-test-busted-318 -f ci/Dockerfile.apisix-test-busted .
+	docker build -t $(TEST_BUSTED_IMAGE) -f ci/Dockerfile.apisix-test-busted .
 
 .PHONY: apisix-test-nginx
 apisix-test-nginx:
@@ -18,7 +19,7 @@ test-busted:
 	-v ${ROOT_DIR}/logs/:/bkgateway/logs/ \
 	-v ${ROOT_DIR}/tests/conf/nginx.conf:/bkgateway/conf/nginx.conf \
 	-v ${ROOT_DIR}/plugins:/bkgateway/apisix/plugins \
-	apisix-test-busted-318 "/run-test-busted.sh"
+	$(TEST_BUSTED_IMAGE) "/run-test-busted.sh"
 
 # make test-nginx
 # make test-nginx CASE_FILE=bk-traffic-label.t
@@ -37,14 +38,22 @@ apisix-test-images: apisix-test-busted apisix-test-nginx
 test: test-busted test-nginx
 
 .PHONY: lint
-lint:
+lint: check-plugin-contracts
 	@docker run --rm ${RUN_WITH_IT} \
 	-v ${ROOT_DIR}/.luacheckrc:/bkgateway/.luacheckrc \
 	-v ${ROOT_DIR}/plugins:/bkgateway/apisix/plugins \
 	-v ${ROOT_DIR}/tests:/bkgateway/tests/ \
 	-w /bkgateway/apisix \
-	apisix-test-busted-318 \
+	$(TEST_BUSTED_IMAGE) \
 	luacheck --config /bkgateway/.luacheckrc ./plugins
+
+.PHONY: check-plugin-contracts plugin-priorities
+check-plugin-contracts plugin-priorities:
+	@docker run --rm \
+	-v "${ROOT_DIR}/ci/check-plugins.lua:/check-plugins.lua:ro" \
+	-v "${ROOT_DIR}/plugins:/bkgateway/apisix/plugins:ro" \
+	$(TEST_BUSTED_IMAGE) luajit /check-plugins.lua /bkgateway/apisix/plugins \
+	$(if $(filter plugin-priorities,$@),--priorities)
 
 .PHONY: edition
 edition:

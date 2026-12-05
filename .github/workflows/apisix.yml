@@ -4,16 +4,20 @@ on:
   push:
     branches: [ master, release/*, ft_tenant ]
     paths:
+      - '.github/workflows/apisix.yml'
       - '.gitmodules'
       - 'Dockerfile'
+      - 'Makefile'
       - 'src/apisix-core'
       - 'src/apisix/**'
       - 'src/build/patches/**'
   pull_request:
     branches: [ master, release/*, ft_tenant ]
     paths:
+      - '.github/workflows/apisix.yml'
       - '.gitmodules'
       - 'Dockerfile'
+      - 'Makefile'
       - 'src/apisix-core'
       - 'src/apisix/**'
       - 'src/build/patches/**'
@@ -24,6 +28,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
+    - name: Check Lua license headers
+      run: make check-license
     - name: Set up Python
       uses: actions/setup-python@v5
       with:

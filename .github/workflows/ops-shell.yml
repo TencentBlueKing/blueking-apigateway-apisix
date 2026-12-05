@@ -1,0 +1,24 @@
+name: Ops shell checks
+
+on:
+  push:
+    branches: [ master, release/*, ft_tenant ]
+    paths:
+      - '.github/workflows/ops-shell.yml'
+      - 'src/ops/**/*.sh'
+  pull_request:
+    branches: [ master, release/*, ft_tenant ]
+    paths:
+      - '.github/workflows/ops-shell.yml'
+      - 'src/ops/**/*.sh'
+
+jobs:
+  shell:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check shell syntax and diagnostics
+        shell: bash
+        run: |
+          git ls-files -z -- 'src/ops/*.sh' | xargs -0 -r -n 1 bash -n
+          git ls-files -z -- 'src/ops/*.sh' | xargs -0 -r shellcheck

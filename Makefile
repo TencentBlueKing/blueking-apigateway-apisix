@@ -64,8 +64,12 @@ lint:
 
 .PHONY: check-license
 check-license:
-	find . -name "*.lua" -not -path "./src/apisix-core/*" -not -path "./.lua_modules/*" | xargs -n 1 grep -L 'TencentBlueKing is pleased to '
-	find . -name "*.lua" -not -path "./src/apisix-core/*" -not -path "./.lua_modules/*" | xargs -n 1 grep -L 'TencentBlueKing is pleased to ' | wc -l | xargs -I {} bash -c '[[ {} -eq 0 ]] && exit 0 || exit 1'
+	@git ls-files -z --cached --others --exclude-standard -- '*.lua' | \
+		xargs -0 -r bash -c 'status=0; for file do \
+			if [[ -f "$$file" ]] && ! grep -qF "TencentBlueKing is pleased to " -- "$$file"; then \
+				printf "%s: missing Lua license header\n" "$$file" >&2; status=1; \
+			fi; \
+		done; exit "$$status"' bash
 
 
 apisix-core: .gitmodules
