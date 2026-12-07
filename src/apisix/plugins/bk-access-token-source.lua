@@ -17,6 +17,8 @@
 --
 -- # bk-access-token-source
 --
+-- Deprecated. This plugin is planned for removal. Avoid adding new bindings.
+--
 -- This plugin read the bearer token or X-API-KEY from the request header,
 -- and set the token to the `access_token` field of the X-Bkapi-Authorization header.
 -- note if the X-Bkapi-Authorization header is already set, this plugin will overwrite it.
