@@ -178,13 +178,13 @@ and the Dashboard converter.
 Bearer routing in `bk-oauth2-protected-resource`, evaluated in this order:
 
 1. `X-Bkapi-Authorization` present goes to the legacy flow.
-2. A Bearer matching any configured `prefix_pattern` enters the OAuth2 flow.
-   bkauth introspection determines token validity. A rejected token stays in
-   the OAuth2 flow.
-3. An absent or empty Bearer or one with an unmatched prefix leaves no OAuth2
-   credential. A configured user cookie or `challenge_on_missing_credential=false`
-   sends the request to the legacy flow. Otherwise return 401 with a Bearer
-   discovery challenge.
+2. A Bearer matching a configured `prefix_pattern` or a JWT issuer enters the
+   OAuth2 flow. bkauth introspection determines token validity. A rejected
+   token stays in the OAuth2 flow.
+3. An absent, empty or unmatched Bearer leaves no OAuth2 credential.
+   A configured user cookie, eligible query credentials, or
+   `challenge_on_missing_credential=false` sends the request to the legacy flow.
+   Otherwise return 401 with a Bearer discovery challenge.
 
 Rules and matching (`bk-core/oauth2.lua`):
 
@@ -197,6 +197,10 @@ Rules and matching (`bk-core/oauth2.lua`):
   Invalid entries are skipped within a list.
 - Requests match the prepared prefixes with `ngx.re.find` (`jo`) and log
   regex execution errors.
+- `bk_gateway.bk_oauth2.jwt_issuers` configures exact issuer strings and
+  defaults to an empty list. After prefix matching, check a JWT's length
+  (at most 8192 bytes) and compact format, then decode only its payload.
+  The issuer selects the introspection path.
 - The route fields default to `support_app=false` and
   `challenge_on_missing_credential=true`. Explicit defaults behave the same as
   omitted fields. Existing personal/public routes also use the Bearer routing

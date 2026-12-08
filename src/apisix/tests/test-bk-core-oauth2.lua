@@ -18,6 +18,7 @@
 local core = require("apisix.core")
 local bk_core = require("apisix.plugins.bk-core.init")
 local oauth2 = require("apisix.plugins.bk-core.oauth2")
+local encode_base64url = require("ngx.base64").encode_base64url
 
 describe(
     "bk-core.oauth2", function()
@@ -599,6 +600,97 @@ describe(
                         assert.is_true(oauth2.is_bkauth_bearer_token("tai_pat_abc", validated_rules))
                     end
                 )
+            end
+        )
+
+        context(
+            "Bearer JWT issuers", function()
+                local allowed_issuer = "https://issuer.example.com/oauth2/"
+                local other = "https://other.example/oauth2/"
+                local header = encode_base64url('{"alg":"RS256"}')
+                local signature = encode_base64url("signature")
+                local issuer_config
+
+                local function token_with_payload(payload)
+                    return header .. "." .. encode_base64url(payload) .. "." .. signature
+                end
+
+                local function token_with_issuer(issuer)
+                    return token_with_payload(core.json.encode({ iss = issuer }))
+                end
+
+                local function matches(token)
+                    local issuers = oauth2.validate_bkauth_jwt_issuers()
+                    return oauth2.is_bkauth_bearer_token(token, { { prefix_pattern = "^bkp_" } }, issuers)
+                end
+
+                before_each(function()
+                    issuer_config = { allowed_issuer, other }
+                    stub(bk_core.config, "get_oauth2_jwt_issuers", function() return issuer_config end)
+                end)
+
+                after_each(function()
+                    bk_core.config.get_oauth2_jwt_issuers:revert()
+                end)
+
+                it("matches configured issuers exactly and keeps opaque prefix matches", function()
+                    assert.is_true(matches(token_with_issuer(allowed_issuer)))
+                    assert.is_true(matches(token_with_issuer(other)))
+                    assert.is_true(matches("bkp_short"))
+                    assert.is_true(matches("bkp_" .. string.rep("a", 8192)))
+                    assert.is_false(matches(token_with_issuer(allowed_issuer:upper())))
+                    assert.is_false(matches(token_with_issuer(allowed_issuer:sub(1, -2))))
+                    assert.is_false(matches(token_with_issuer("https://unlisted.example/")))
+                end)
+
+                it("disables JWT routing when the issuer list is absent, empty or invalid", function()
+                    issuer_config = nil
+                    assert.is_false(matches(token_with_issuer(allowed_issuer)))
+                    issuer_config = {}
+                    assert.is_false(matches(token_with_issuer(allowed_issuer)))
+                    issuer_config = { [allowed_issuer] = true }
+                    assert.is_false(matches(token_with_issuer(allowed_issuer)))
+                    assert.is_true(matches("bkp_short"))
+                end)
+
+                it("reports invalid list entries and retains valid issuers", function()
+                    issuer_config = { allowed_issuer, "", false }
+                    local _, problems = oauth2.validate_bkauth_jwt_issuers()
+                    assert.equal(2, #problems)
+                    assert.is_true(matches(token_with_issuer(allowed_issuer)))
+                end)
+
+                it("rejects malformed compact tokens and invalid or missing issuer claims", function()
+                    local valid = token_with_issuer(allowed_issuer)
+                    local payload = encode_base64url(core.json.encode({ iss = allowed_issuer }))
+                    for _, token in ipairs({
+                        valid .. ".extra", valid .. "=", valid .. "\n",
+                        header .. "." .. payload, header .. "." .. payload .. ".",
+                        "." .. payload .. "." .. signature, header .. ".." .. signature,
+                        header .. "." .. payload .. ".bad+chars", "A." .. payload .. "." .. signature,
+                        header .. ".A." .. signature, header .. "." .. payload .. ".A",
+                        token_with_payload("not JSON"), token_with_payload('{"broken":'),
+                        token_with_payload('null'), token_with_payload('[]'),
+                        token_with_payload('{"nested":{"iss":"' .. allowed_issuer .. '"}}'),
+                        token_with_payload('{"iss":null}'), token_with_payload('{"iss":42}'),
+                    }) do
+                        assert.is_false(matches(token))
+                    end
+                end)
+
+                it("allows exactly 8192 bytes and rejects 8193 bytes", function()
+                    for size = 8192, 8193 do
+                        local payload = encode_base64url(core.json.encode({ iss = allowed_issuer }))
+                        local prefix = header .. "." .. payload .. "."
+                        if (size - #prefix) % 4 == 1 then
+                            prefix = header .. "." ..
+                                encode_base64url(core.json.encode({ iss = allowed_issuer }) .. " ") .. "."
+                        end
+                        local token = prefix .. string.rep("A", size - #prefix)
+                        assert.equal(size, #token)
+                        assert.equal(size == 8192, matches(token))
+                    end
+                end)
             end
         )
     end

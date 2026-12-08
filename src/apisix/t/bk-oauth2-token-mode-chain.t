@@ -29,6 +29,31 @@ no_shuffle();
 add_block_preprocessor(sub {
     my ($block) = @_;
 
+    if ($block->enable_jwt_issuers) {
+        # extra_yaml_config replaces the default bk_gateway block in this harness.
+        $block->set_value("extra_yaml_config", <<'_EOC_');
+bk_gateway:
+  bk_oauth2:
+    jwt_issuers:
+      - "https://issuer.example.com/oauth2/"
+  bkauth:
+    authorization_keys:
+      - "access_token"
+      - "bk_app_code"
+      - "bk_app_secret"
+      - "bk_username"
+    sensitive_keys:
+      - "access_token"
+      - "bk_app_secret"
+  bkapp:
+    bk_app_code: "bk-apigateway"
+    bk_app_secret: "fake-secret"
+  hosts:
+    bkauth:
+      addr: "http://bkauth.example.com"
+_EOC_
+    }
+
     my $extra_init_by_lua = <<'_EOC_';
         require("apisix.plugins.bk-core.init").config.get_bk_apigateway_api_tmpl = function()
             return "http://{api_name}.example.com"
@@ -51,6 +76,11 @@ add_block_preprocessor(sub {
         end
 
         local results = {
+            -- Synthetic compact JWTs keyed by the exact token expected by bkauth.
+            ["eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmNvbS9vYXV0aDIvIiwianRpIjoiYWN0aXZlIn0.c2ln"] =
+                claims("real-app", "oauth-client", "oauth-client", ""),
+            ["eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmNvbS9vYXV0aDIvIiwianRpIjoiaW5hY3RpdmUifQ.c2ln"] =
+                { active = false, error = { message = "bkauth rejected the JWT" } },
             tai_pat_delegated = claims("real-app", "oauth-client", "oauth-client", "tom"),
             tai_pat_app = claims("real-app", "oauth-client", "oauth-client", ""),
             tai_pat_app_ungranted = claims("ungranted-app", "oauth-client", "oauth-client", ""),
@@ -514,5 +544,51 @@ Authorization: Bearer bkp_short
 X-Bkapi-Auth-Flow: oauth2
 --- response_headers_like
 WWW-Authenticate: Bearer .*error="invalid_token".*invalid token format.*
+--- no_error_log
+[error]
+
+=== TEST 28: a JWT from an allowed issuer is authenticated by bkauth
+--- enable_jwt_issuers: 1
+--- request
+GET /chain-app
+--- more_headers
+Authorization: Bearer eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmNvbS9vYXV0aDIvIiwianRpIjoiYWN0aXZlIn0.c2ln
+--- response_headers
+X-Bkapi-Auth-Flow: oauth2
+--- response_body
+app=real-app
+username=
+user_verified=false
+authorization=
+--- no_error_log
+[error]
+
+=== TEST 29: a JWT from an allowed issuer still needs active introspection
+--- enable_jwt_issuers: 1
+--- request
+GET /chain-app
+--- more_headers
+Authorization: Bearer eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJodHRwczovL2lzc3Vlci5leGFtcGxlLmNvbS9vYXV0aDIvIiwianRpIjoiaW5hY3RpdmUifQ.c2ln
+--- error_code: 401
+--- response_headers
+X-Bkapi-Auth-Flow: oauth2
+--- response_headers_like
+WWW-Authenticate: Bearer .*error="invalid_token".*bkauth rejected the JWT.*
+--- no_error_log
+[error]
+
+=== TEST 30: a JWT from an unlisted issuer follows legacy auth and is preserved for the backend
+--- enable_jwt_issuers: 1
+--- request
+GET /chain-app?bk_app_code=legacy-app&bk_app_secret=legacy-test-secret
+--- more_headers
+Authorization: Bearer eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJodHRwczovL290aGVyLmV4YW1wbGUvb2F1dGgyLyIsImp0aSI6Im90aGVyIn0.c2ln
+--- response_headers
+X-Bkapi-Auth-Flow: fallback_querystring
+--- response_body
+app=legacy-app
+username=
+user_verified=false
+authorization=Bearer eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJodHRwczovL290aGVyLmV4YW1wbGUvb2F1dGgyLyIsImp0aSI6Im90aGVyIn0.c2ln
 --- no_error_log
 [error]
