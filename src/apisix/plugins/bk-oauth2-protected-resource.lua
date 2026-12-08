@@ -108,7 +108,7 @@ function _M.init()
     core.log.warn(plugin_name, ": effective bearer_token_rules (", #rules, "): ",
                   core.json.delay_encode(rules))
 
-    local issuers, issuer_problems = oauth2.validate_bkauth_jwt_issuers()
+    local issuers, issuer_problems = oauth2.load_bkauth_jwt_issuer_config()
     jwt_issuers = issuers
     for _, problem in ipairs(issuer_problems) do
         core.log.error("bk-oauth2-protected-resource: invalid bk_gateway.bk_oauth2.", problem)

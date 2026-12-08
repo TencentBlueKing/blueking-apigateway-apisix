@@ -620,7 +620,7 @@ describe(
                 end
 
                 local function matches(token)
-                    local issuers = oauth2.validate_bkauth_jwt_issuers()
+                    local issuers = oauth2.load_bkauth_jwt_issuer_config()
                     return oauth2.is_bkauth_bearer_token(token, { { prefix_pattern = "^bkp_" } }, issuers)
                 end
 
@@ -655,7 +655,7 @@ describe(
 
                 it("reports invalid list entries and retains valid issuers", function()
                     issuer_config = { allowed_issuer, "", false }
-                    local _, problems = oauth2.validate_bkauth_jwt_issuers()
+                    local _, problems = oauth2.load_bkauth_jwt_issuer_config()
                     assert.equal(2, #problems)
                     assert.is_true(matches(token_with_issuer(allowed_issuer)))
                 end)

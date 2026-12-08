@@ -177,10 +177,10 @@ function _M.validate_bkauth_bearer_token_rules()
 end
 
 
----Prepare the set of JWT issuers accepted for bkauth routing.
+---Load and validate the configured JWT issuer list, returning a set for bkauth routing.
 ---@return table|nil issuers
 ---@return table problems
-function _M.validate_bkauth_jwt_issuers()
+function _M.load_bkauth_jwt_issuer_config()
     local configured_issuers = config.get_oauth2_jwt_issuers()
     if configured_issuers == nil then
         return nil, {}
@@ -243,7 +243,10 @@ function _M.is_bkauth_bearer_token(token, rules, jwt_issuers)
             return true
         end
     end
-    return jwt_issuers ~= nil and matches_jwt_issuer(token, jwt_issuers)
+    if jwt_issuers ~= nil and matches_jwt_issuer(token, jwt_issuers) then
+        return true
+    end
+    return false
 end
 
 
