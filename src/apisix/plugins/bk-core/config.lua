@@ -133,6 +133,12 @@ function _M.get_oauth2_bearer_token_rules()
 end
 
 
+function _M.get_oauth2_jwt_issuers()
+    local conf = core.config.local_conf()
+    return core.table.try_read_attr(conf, "bk_gateway", "bk_oauth2", "jwt_issuers")
+end
+
+
 function _M.get_jwt_issuer()
     local conf = core.config.local_conf()
     return core.table.try_read_attr(conf, "bk_gateway", "jwt_issuer")

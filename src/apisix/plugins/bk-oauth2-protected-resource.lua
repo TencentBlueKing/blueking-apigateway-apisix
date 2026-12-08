@@ -70,6 +70,7 @@ local AUTH_FLOW_FALLBACK_QUERYSTRING = "fallback_querystring"
 local AUTH_FLOW_OAUTH2_CHALLENGE = "oauth2_challenge"
 
 local bearer_token_rules
+local jwt_issuers
 
 local schema = {
     type = "object",
@@ -106,6 +107,12 @@ function _M.init()
     -- The gateway defaults to warn logging. Report the validated rules once per init.
     core.log.warn(plugin_name, ": effective bearer_token_rules (", #rules, "): ",
                   core.json.delay_encode(rules))
+
+    local issuers, issuer_problems = oauth2.load_bkauth_jwt_issuer_config()
+    jwt_issuers = issuers
+    for _, problem in ipairs(issuer_problems) do
+        core.log.error("bk-oauth2-protected-resource: invalid bk_gateway.bk_oauth2.", problem)
+    end
 end
 
 
@@ -178,7 +185,7 @@ function _M.rewrite(conf, ctx)
 
     -- Check for Authorization: Bearer header (OAuth2), only bkauth tokens are intercepted
     local bearer_token = parse_bearer_token(core.request.header(ctx, AUTHORIZATION_HEADER))
-    if bearer_token and oauth2.is_bkauth_bearer_token(bearer_token, bearer_token_rules) then
+    if bearer_token and oauth2.is_bkauth_bearer_token(bearer_token, bearer_token_rules, jwt_issuers) then
         -- OAuth2 flow: set flag for downstream plugins
         ctx.var.is_bk_oauth2 = true
         ctx.var.bk_auth_flow = AUTH_FLOW_OAUTH2

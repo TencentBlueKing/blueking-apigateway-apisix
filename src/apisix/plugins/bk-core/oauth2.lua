@@ -17,6 +17,7 @@
 --
 local core = require("apisix.core")
 local config = require("apisix.plugins.bk-core.config")
+local decode_base64url = require("ngx.base64").decode_base64url
 local table_isarray = require("table.isarray")
 
 local ngx = ngx
@@ -32,6 +33,9 @@ local string_len = string.len
 local table_insert = table.insert
 
 local _M = {}
+
+local JWT_MAX_LENGTH = 8192
+local JWT_PATTERN = [[\A[A-Za-z0-9_-]+\.([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]+\z]]
 
 -- app codes of the builtin OAuth2 clients; other app codes are real BlueKing apps
 local BUILTIN_CLIENT_APP_CODES = {
@@ -173,11 +177,66 @@ function _M.validate_bkauth_bearer_token_rules()
 end
 
 
----Match a Bearer token by prefix. Introspection validates the token itself.
+---Load and validate the configured JWT issuer list, returning a set for bkauth routing.
+---@return table|nil issuers
+---@return table problems
+function _M.load_bkauth_jwt_issuer_config()
+    local configured_issuers = config.get_oauth2_jwt_issuers()
+    if configured_issuers == nil then
+        return nil, {}
+    end
+    if type(configured_issuers) ~= "table" or not table_isarray(configured_issuers) then
+        return nil, { "jwt_issuers must be a list" }
+    end
+
+    local issuers, problems = {}, {}
+    for index, issuer in ipairs(configured_issuers) do
+        if type(issuer) ~= "string" or issuer == "" then
+            table_insert(problems, "jwt_issuers[" .. index .. "] must be a nonempty string")
+        else
+            issuers[issuer] = true
+        end
+    end
+    return next(issuers) and issuers, problems
+end
+
+
+local function matches_jwt_issuer(token, issuers)
+    local length = #token
+    if length > JWT_MAX_LENGTH then
+        return false
+    end
+
+    local first, last = ngx_re_find(token, JWT_PATTERN, "jo", nil, 1)
+    if not first then
+        return false
+    end
+
+    -- first and last are the 1-based, inclusive payload offsets. Excluding the dots,
+    -- the header length is first - 2 and the signature length is length - last - 1.
+    -- Base64url encodes 3 bytes as 4 characters, with 2 or 3 characters for a partial
+    -- group without padding. A remainder of 1 is invalid. The decoder checks the payload.
+    if (first - 2) % 4 == 1 or (length - last - 1) % 4 == 1 then
+        return false
+    end
+
+    local payload = decode_base64url(string_sub(token, first, last))
+    if not payload then
+        return false
+    end
+
+    local claims = core.json.decode(payload)
+    return type(claims) == "table" and type(claims.iss) == "string"
+        and issuers[claims.iss] == true
+end
+
+
+---Match a Bearer token by prefix or JWT issuer. Introspection validates the token itself.
 ---@param token string The Bearer token
 ---@param rules table The rules prepared at plugin init
+---@param jwt_issuers table|nil The issuer set prepared at plugin init
 ---@return boolean
-function _M.is_bkauth_bearer_token(token, rules)
+function _M.is_bkauth_bearer_token(token, rules, jwt_issuers)
     for _, rule in ipairs(rules) do
         local from, _, err = ngx_re_find(token, rule.prefix_pattern, "jo")
         if err then
@@ -186,6 +245,9 @@ function _M.is_bkauth_bearer_token(token, rules)
         elseif from then
             return true
         end
+    end
+    if jwt_issuers ~= nil and matches_jwt_issuer(token, jwt_issuers) then
+        return true
     end
     return false
 end
