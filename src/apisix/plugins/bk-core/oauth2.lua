@@ -212,7 +212,10 @@ local function matches_jwt_issuer(token, issuers)
         return false
     end
 
-    -- An unpadded Base64url segment cannot have a length of 1 modulo 4.
+    -- first and last are the 1-based, inclusive payload offsets. Excluding the dots,
+    -- the header length is first - 2 and the signature length is length - last - 1.
+    -- Base64url encodes 3 bytes as 4 characters, with 2 or 3 characters for a partial
+    -- group without padding. A remainder of 1 is invalid. The decoder checks the payload.
     if (first - 2) % 4 == 1 or (length - last - 1) % 4 == 1 then
         return false
     end
