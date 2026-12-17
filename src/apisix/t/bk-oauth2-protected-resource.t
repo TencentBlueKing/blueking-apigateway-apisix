@@ -554,3 +554,45 @@ GET /cookie-bk_token?access_token=
 X-Auth-Flow: legacy
 --- no_error_log
 [error]
+
+=== TEST 35: configure an MCP route after ingress has removed the site prefix
+--- config
+    location /t {
+        content_by_lua_block {
+            local t = require("lib.test_admin").test
+            local code, body = t("/apisix/admin/routes/mcp-site",
+                ngx.HTTP_PUT,
+                [[{
+                    "uri": "/api/bk-apigateway/prod/api/v2/mcp-servers/demo/mcp/",
+                    "plugins": {
+                        "bk-stage-context": {
+                            "bk_gateway_name": "bk-apigateway",
+                            "bk_stage_name": "prod",
+                            "jwt_private_key": "dGVzdA==",
+                            "bk_api_auth": {}
+                        },
+                        "bk-oauth2-protected-resource": {}
+                    },
+                    "upstream": {"nodes": {"127.0.0.1:1980": 1}, "type": "roundrobin"}
+                }]])
+            if code >= 300 then
+                ngx.status = code
+            end
+            ngx.say(body)
+        }
+    }
+--- response_body
+passed
+
+=== TEST 36: the 401 challenge restores the site prefix in the encoded resource URL
+--- extra_yaml_config
+bk_gateway:
+  strip_subpath_prefix: false
+  hosts:
+    bk-apigateway-api:
+      tmpl: "https://paas.example.com/bkapi/api/{api_name}"
+--- request
+POST /api/bk-apigateway/prod/api/v2/mcp-servers/demo/mcp/
+--- error_code: 401
+--- response_headers_like
+WWW-Authenticate: Bearer resource_metadata="[^"]+[?]resource=https%3A%2F%2Fpaas[.]example[.]com%2Fbkapi%2Fapi%2Fbk-apigateway%2Fprod%2Fapi%2Fv2%2Fmcp-servers%2Fdemo%2Fmcp%2F".*

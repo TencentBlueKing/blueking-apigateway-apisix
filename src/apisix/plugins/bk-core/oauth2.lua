@@ -105,6 +105,15 @@ function _M.build_www_authenticate_header(ctx, error_code, error_description)
             -- e.g. /api/bk-apigateway/prod/api/v2/... should be /prod/api/v2/...
             if config.should_strip_subpath_prefix() then
                 path = strip_subpath_prefix(path, gateway_name)
+            else
+                -- Ingress may remove the site prefix (e.g. /bkapi) before routing /api/{api_name}/...
+                local site_prefix = string_match(tmpl, "^https?://[^/]+(/.-)/api/{api_name}/?$")
+                if site_prefix then
+                    local gateway_path = "/api/" .. gateway_name .. "/"
+                    if string_sub(path, 1, string_len(gateway_path)) == gateway_path then
+                        path = site_prefix .. path
+                    end
+                end
             end
             local resource_url = rendered_origin .. path
             local encoded_resource_url = ngx_escape_uri(resource_url)
