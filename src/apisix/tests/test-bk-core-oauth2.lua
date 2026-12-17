@@ -432,6 +432,59 @@ describe(
         )
 
         context(
+            "build_www_authenticate_header - site path prefix", function()
+                before_each(
+                    function()
+                        bk_core.config.get_bk_apigateway_api_tmpl:revert()
+                        stub(
+                            bk_core.config, "get_bk_apigateway_api_tmpl", function()
+                                return "https://paas.example.com/bkapi/api/{api_name}"
+                            end
+                        )
+                    end
+                )
+
+                it(
+                    "restores the site prefix removed by ingress from the MCP resource URL", function()
+                        ctx.var.bk_gateway_name = "bk-apigateway"
+                        ctx.var.uri = "/api/bk-apigateway/prod/api/v2/mcp-servers/demo/mcp/"
+
+                        local header = oauth2.build_www_authenticate_header(ctx, "invalid_request", "missing token")
+                        local metadata = "https://paas.example.com/bkapi/api/bk-apigateway/prod/api/v2/open/"
+                            .. ".well-known/oauth-protected-resource"
+                        local resource = "https://paas.example.com/bkapi" .. ctx.var.uri
+                        assert.is_equal(
+                            metadata .. "?resource=" .. ngx.escape_uri(resource),
+                            header:match('resource_metadata="([^"]+)"')
+                        )
+                    end
+                )
+
+                it(
+                    "keeps a site prefix already present in the URI", function()
+                        ctx.var.uri = "/bkapi/api/demo/prod/users"
+                        local header = oauth2.build_www_authenticate_header(ctx)
+                        assert.is_equal(
+                            "https://paas.example.com/bkapi/api/demo/prod/users",
+                            ngx.unescape_uri(header:match('resource=([^"]+)'))
+                        )
+                    end
+                )
+
+                it(
+                    "does not restore the prefix for a partial gateway name match", function()
+                        ctx.var.uri = "/api/demo-extra/prod/users"
+                        local header = oauth2.build_www_authenticate_header(ctx)
+                        assert.is_equal(
+                            "https://paas.example.com/api/demo-extra/prod/users",
+                            ngx.unescape_uri(header:match('resource=([^"]+)'))
+                        )
+                    end
+                )
+            end
+        )
+
+        context(
             "build_www_authenticate_header - subpath prefix stripping", function()
                 it(
                     "should strip /api/{gateway_name} from path when enabled", function()
